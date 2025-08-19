@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Auth Module — Implementation Guide & cURL Cookbook</title>
+  <meta name="color-scheme" content="light dark" />
+  <style>
+    /* ====== Design Tokens ====== */
+    :root{
+      --bg: #0b0b10;               /* used only for gradients/shadows */
+      --surface: #ffffff;
+      --surface-2: #f6f7fb;
+      --text: #17181c;
+      --muted: #5b606b;
+      --link: #3a6df0;
+      --link-hover: #2c56c3;
+      --brand: #3a6df0;
+      --brand-2: #7f56d9;
+      --code-bg: #0f172a;
+      --code: #e2e8f0;
+      --ring: 0 0 0 3px rgba(58,109,240,.25);
+      --border: #e7e9f2;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --shadow: 0 10px 30px rgba(2,12,27,.1);
+      --radius: 12px;
+      --sidebar-w: 280px;
+      --header-h: 64px;
+    }
+    @media (prefers-color-scheme: dark){
+      :root[data-theme="auto"]{
+        --surface:#10131a; --surface-2:#0c0f16; --text:#ecf0f6; --muted:#a5aec1;
+        --link:#8ab4ff; --link-hover:#a8c7ff; --code-bg:#0b1220; --code:#dbe7ff;
+        --border:#1f2a3a; --shadow:0 10px 30px rgba(0,0,0,.4);
+      }
+    }
+    [data-theme="dark"]{
+      --surface:#10131a; --surface-2:#0c0f16; --text:#ecf0f6; --muted:#a5aec1;
+      --link:#8ab4ff; --link-hover:#a8c7ff; --code-bg:#0b1220; --code:#dbe7ff;
+      --border:#1f2a3a; --shadow:0 10px 30px rgba(0,0,0,.4);
+    }
+
+    /* ====== Base ====== */
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; font: 16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif;
+      color:var(--text); background:radial-gradient(1200px 600px at 10% -20%, rgba(122,153,255,.08), transparent),
+                         radial-gradient(1200px 600px at 110% 120%, rgba(127,86,217,.08), transparent),
+                         var(--surface);
+    }
+    a{color:var(--link); text-decoration:none}
+    a:hover{text-decoration:underline; color:var(--link-hover)}
+    img{max-width:100%}
+
+    /* ====== Layout ====== */
+    .shell{display:grid; grid-template-columns: var(--sidebar-w) 1fr; min-height:100vh}
+    header.appbar{
+      position:sticky; top:0; z-index:50; grid-column:1 / -1; height:var(--header-h);
+      backdrop-filter:saturate(160%) blur(8px);
+      background:color-mix(in srgb, var(--surface) 92%, transparent);
+      border-bottom:1px solid var(--border);
+      display:flex; align-items:center; gap:12px; padding:0 16px;
+    }
+    .brand{
+      display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:.2px;
+    }
+    .brand .logo{
+      width:28px; height:28px; border-radius:8px;
+      background: conic-gradient(from 200deg, var(--brand), var(--brand-2));
+      box-shadow: inset 0 0 0 2px rgba(255,255,255,.2);
+    }
+    .toolbar{margin-left:auto; display:flex; gap:8px; align-items:center}
+    .btn{
+      display:inline-flex; align-items:center; gap:8px; border:1px solid var(--border);
+      background:var(--surface); padding:8px 12px; border-radius:10px; cursor:pointer;
+      box-shadow:var(--shadow); transition: transform .06s ease, border-color .2s ease, background .2s ease;
+    }
+    .btn:hover{transform: translateY(-1px)}
+    .btn.ghost{background:transparent; box-shadow:none}
+    .icon{width:18px; height:18px; display:inline-block}
+
+    nav.sidebar{
+      position:sticky; top:var(--header-h); align-self:start; height:calc(100vh - var(--header-h));
+      padding:20px; border-right:1px solid var(--border); background:var(--surface-2); overflow:auto;
+    }
+    .toc-title{font-weight:700; margin:6px 0 10px}
+    .search{
+      position:sticky; top:0; background:var(--surface-2); padding-bottom:12px; margin-bottom:12px;
+    }
+    .search input{
+      width:100%; border:1px solid var(--border); background:var(--surface);
+      border-radius:10px; padding:10px 12px; outline:none;
+    }
+    .toc{list-style:none; padding:0; margin:10px 0 0}
+    .toc a{
+      display:block; padding:8px 10px; border-radius:8px; color:var(--text);
+      text-decoration:none; border:1px solid transparent;
+    }
+    .toc a.active{background: color-mix(in srgb, var(--brand) 10%, transparent); border-color: color-mix(in srgb, var(--brand) 25%, transparent)}
+    .toc .sub{padding-left:14px; margin:4px 0 8px}
+
+    main.content{
+      padding:32px clamp(16px, 4vw, 56px); max-width:1000px;
+    }
+
+    /* ====== Typography ====== */
+    h1{font-size:clamp(28px, 2.4vw + 12px, 42px); line-height:1.2; margin:6px 0 18px}
+    h2{margin:36px 0 12px; font-size: clamp(20px, 1.4vw + 10px, 28px)}
+    h3{margin:22px 0 8px; font-size: clamp(18px, 1.1vw + 8px, 22px)}
+    p.lead{font-size:18px; color:var(--muted)}
+
+    /* ====== Prose blocks ====== */
+    .card{
+      background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+      padding:18px; box-shadow:var(--shadow);
+    }
+    .note{border-left:4px solid var(--brand); padding-left:12px; background: color-mix(in srgb, var(--brand) 6%, transparent); border-radius:8px; }
+
+    /* ====== Code ====== */
+    pre, code{
+      font-family: ui-monospace,SFMono-Regular,Menlo,Consolas,Monaco,monospace;
+      font-size: .92rem;
+    }
+    pre{
+      position:relative; background:var(--code-bg); color:var(--code); border-radius:12px; padding:14px 16px 14px 14px; overflow:auto; border:1px solid color-mix(in srgb, var(--border) 50%, transparent);
+    }
+    pre .copy{
+      position:absolute; right:8px; top:8px; border:1px solid rgba(255,255,255,.2);
+      background:rgba(255,255,255,.06); color:var(--code); border-radius:8px; padding:6px 10px; cursor:pointer;
+    }
+    code.inline{background: color-mix(in srgb, var(--brand) 12%, transparent); color:inherit; padding:.2em .45em; border-radius:6px; border:1px solid color-mix(in srgb, var(--brand) 25%, transparent)}
+
+    /* ====== Details & Tabs ====== */
+    details{
+      border:1px solid var(--border); border-radius:12px; overflow:hidden; margin:12px 0; background:var(--surface);
+    }
+    details summary{
+      list-style:none; cursor:pointer; padding:12px 14px; font-weight:600; user-select:none;
+      background:linear-gradient(0deg, color-mix(in srgb, var(--surface-2) 40%, transparent), transparent);
+    }
+    details[open] summary{border-bottom:1px solid var(--border)}
+    .tabs{display:inline-flex; border:1px solid var(--border); border-radius:999px; padding:2px; background:var(--surface-2)}
+    .tabs button{
+      border:0; background:transparent; padding:6px 12px; border-radius:999px; cursor:pointer; color:var(--muted)
+    }
+    .tabs button[aria-selected="true"]{background:var(--surface); color:var(--text); box-shadow:var(--shadow)}
+    .os-block{display:none}
+    .os-block.active{display:block}
+
+    /* ====== Utilities ====== */
+    .grid-2{display:grid; grid-template-columns: 1fr; gap:16px}
+    @media (min-width: 900px){ .grid-2{ grid-template-columns: 1fr 1fr } }
+    .muted{color:var(--muted)}
+    .kbd{font-family:inherit; border:1px solid var(--border); border-bottom-width:2px; padding:.1em .45em; border-radius:6px; background:var(--surface-2)}
+
+    /* ====== Back to top & progress ====== */
+    .top-btn{
+      position:fixed; right:16px; bottom:16px; z-index:40; opacity:0; pointer-events:none; transform: translateY(8px);
+      transition: all .2s ease; border-radius:12px; padding:10px 12px; border:1px solid var(--border); background:var(--surface);
+      box-shadow:var(--shadow); cursor:pointer;
+    }
+    .top-btn.show{opacity:1; pointer-events:auto; transform:none}
+    .progress{
+      position:fixed; top: var(--header-h); left:0; height:3px; width:0; background: linear-gradient(90deg, var(--brand), var(--brand-2));
+      z-index:60;
+    }
+
+    /* ====== Mobile ====== */
+    .hamburger{display:none}
+    @media (max-width: 960px){
+      .shell{grid-template-columns: 1fr}
+      nav.sidebar{position:fixed; inset: var(--header-h) 0 auto 0; height: calc(100vh - var(--header-h)); transform: translateX(-100%); transition: transform .25s ease; z-index:45}
+      nav.sidebar.open{transform:none}
+      .hamburger{display:inline-flex}
+    }
+
+    /* ====== Print ====== */
+    @media print{
+      header.appbar, nav.sidebar, .top-btn, .progress { display:none !important }
+      main.content{max-width:100%; padding:0}
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Header / App bar -->
+    <header class="appbar" role="banner">
+      <button class="btn ghost hamburger" id="btnSidebar" aria-label="Toggle table of contents" title="Toggle contents (M)">
+        <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        Contents
+      </button>
+      <div class="brand">
+        <span class="logo" aria-hidden="true"></span>
+        <span>Auth Module — Guide & Cookbook</span>
+      </div>
+      <div class="toolbar">
+        <div class="tabs" role="tablist" aria-label="OS">
+          <button id="tab-mac" role="tab" aria-selected="true" class="os-tab" data-os="mac">macOS/Linux</button>
+          <button id="tab-win" role="tab" aria-selected="false" class="os-tab" data-os="win">Windows</button>
+        </div>
+        <button id="btnTheme" class="btn" title="Toggle theme (T)" aria-label="Toggle theme">
+          <svg class="icon" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0V4a1 1 0 0 1 1-1Zm7.07 1.93a1 1 0 0 1 0 1.41l-1.42 1.42a1 1 0 1 1-1.41-1.41l1.41-1.42a1 1 0 0 1 1.42 0ZM21 11a1 1 0 1 1 0 2h-2a1 1 0 1 1 0-2h2ZM7.76 6.34a1 1 0 0 1-1.41 1.41L4.93 6.34A1 1 0 1 1 6.34 4.93l1.42 1.41ZM12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm-7 4a1 1 0 0 1-1-1v-2a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1Zm14 0a1 1 0 0 1-1-1v-2a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1ZM4.93 18.36a1 1 0 1 1 1.41-1.41l1.42 1.41a1 1 0 1 1-1.41 1.42l-1.42-1.42Z"/></svg>
+          Theme
+        </button>
+      </div>
+    </header>
+
+    <!-- Sidebar / TOC -->
+    <nav class="sidebar" id="sidebar" aria-label="Table of contents">
+      <div class="search">
+        <label class="muted" for="tocSearch">Search sections</label>
+        <input id="tocSearch" type="search" placeholder="Filter by title or keyword… ( / )" />
+      </div>
+      <div class="toc-title muted">Contents</div>
+      <ul class="toc" id="toc">
+        <li><a href="#intro">Overview</a></li>
+        <li><a href="#environment-conventions">Environment & Conventions</a></li>
+        <li><a href="#user-registration">User Registration</a></li>
+        <li><a href="#login">Login</a></li>
+        <li><a href="#session-token-management">Session & Token Management</a>
+          <ul class="sub">
+            <li><a href="#refresh-tokens">Refresh Tokens</a></li>
+            <li><a href="#me-endpoint">/me</a></li>
+            <li><a href="#logout">Logout</a></li>
+            <li><a href="#logout-all">Logout All</a></li>
+          </ul>
+        </li>
+        <li><a href="#forgot-reset-password">Forgot / Reset Password</a></li>
+        <li><a href="#email-verification">Email Verification</a></li>
+        <li><a href="#rbac-admin">RBAC Admin</a></li>
+        <li><a href="#notes-guarantees">Notes & Guarantees</a></li>
+        <li><a href="#error-responses">Error Responses</a></li>
+        <li><a href="#security-considerations">Security Considerations</a></li>
+        <li><a href="#configuration">Configuration</a></li>
+        <li><a href="#database-schema">Database Schema</a></li>
+        <li><a href="#testing">Testing</a></li>
+        <li><a href="#troubleshooting">Troubleshooting</a></li>
+        <li><a href="#changelog">Changelog</a></li>
+        <li><a href="#license">License</a></li>
+        <li><a href="#support">Support</a></li>
+      </ul>
+    </nav>
+
+    <!-- Content -->
+    <main class="content" id="main">
+      <div id="intro" class="card">
+        <h1>Auth Module — Implementation Guide & cURL Cookbook</h1>
+        <p class="lead">
+          This guide documents the authentication & authorization flows and provides
+          <strong>ready-to-run cURL examples</strong> for <strong>macOS/Linux</strong> and <strong>Windows PowerShell</strong>.
+        </p>
+        <p class="muted">Tip: Press <span class="kbd">/</span> to search sections, <span class="kbd">M</span> to toggle the contents, <span class="kbd">T</span> for theme.</p>
+      </div>
+
+      <!-- 1) Environment & Conventions -->
+      <section id="environment-conventions">
+        <h2>1) Environment & Conventions</h2>
+        <h3>Base URL & Common Headers</h3>
+        <div class="os-block active" data-os="mac">
+          <details open>
+            <summary>macOS/Linux (bash/zsh)</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code># Base API URL
+export BASE=${BASE:-http://localhost:3000}
+
+# Reusable header
+CT_JSON='Content-Type: application/json'</code></pre>
+          </details>
+        </div>
+        <div class="os-block" data-os="win">
+          <details open>
+            <summary>Windows PowerShell</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code># Base API URL
+$BASE = $env:BASE; if (-not $BASE) { $BASE = "http://localhost:3000" }
+
+# Reusable header
+$CT_JSON = "Content-Type: application/json"</code></pre>
+          </details>
+        </div>
+      </section>
+
+      <!-- 2) Registration -->
+      <section id="user-registration">
+        <h2>2) User Registration (Full Profile)</h2>
+        <h3>Endpoint</h3>
+        <p><code class="inline">POST /api/v1/auth/register</code></p>
+        <h3>What it does</h3>
+        <ul>
+          <li>Creates a <code class="inline">users</code> row (full profile fields supported).</li>
+          <li>Creates a <code class="inline">credentials</code> row with <strong>bcrypt</strong> <code class="inline">password_hash</code>.</li>
+          <li>Logs <code class="inline">"REGISTER"</code> in <code class="inline">activity_log</code>.</li>
+        </ul>
+        <h3>Sample payload</h3>
+        <pre><button class="copy" title="Copy">Copy</button><code>{
+  "email": "alice@example.com",
+  "password": "P@ssw0rd123",
+  "firstName": "Alice",
+  "lastName": "Admin",
+  "accountType": "Individual",
+  "idType": "Ghana_Card"
+}</code></pre>
+        <div class="os-block active" data-os="mac">
+          <details>
+            <summary>macOS/Linux (bash/zsh)</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/register" \
+  -H "$CT_JSON" \
+  -d '{
+    "email":"alice@example.com",
+    "password":"P@ssw0rd123",
+    "firstName":"Alice",
+    "lastName":"Admin",
+    "accountType":"Individual",
+    "idType":"Ghana_Card"
+  }'</code></pre>
+          </details>
+        </div>
+        <div class="os-block" data-os="win">
+          <details>
+            <summary>Windows PowerShell</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code>$body = @{
+  email = "alice@example.com"
+  password = "P@ssw0rd123"
+  firstName = "Alice"
+  lastName = "Admin"
+  accountType = "Individual"
+  idType = "Ghana_Card"
+} | ConvertTo-Json
+
+curl.exe -s -X POST "$BASE/api/v1/auth/register" `
+  -H $CT_JSON `
+  -d $body</code></pre>
+          </details>
+        </div>
+      </section>
+
+      <!-- 3) Login -->
+      <section id="login">
+        <h2>3) Login</h2>
+        <h3>Endpoint</h3>
+        <p><code class="inline">POST /api/v1/auth/login</code></p>
+        <h3>What it does</h3>
+        <ul>
+          <li>Reads credentials <strong>fresh from DB</strong> to avoid stale cache.</li>
+          <li>Enforces <code class="inline">is_disabled</code> + <code class="inline">is_locked</code>.</li>
+          <li>Verifies with bcrypt (<code class="inline">password_hash</code>).</li>
+          <li>Failure handling: increments <code class="inline">failed_login_attempts</code>, sets <code class="inline">last_failed_login_attempt</code>, may set <code class="inline">is_locked</code> after threshold.</li>
+          <li>Success: resets counters, updates <code class="inline">current_login_time</code> and <code class="inline">last_login_time</code>.</li>
+          <li>Issues <strong>access</strong> & <strong>refresh</strong> tokens + creates a session.</li>
+          <li>Resolves roles via <code class="inline">RbacService</code>.</li>
+        </ul>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <details>
+              <summary>macOS/Linux (bash/zsh)</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code>EMAIL='alice@example.com'
+PASSWORD='P@ssw0rd123'
+
+LOGIN=$(curl -s -X POST "$BASE/api/v1/auth/login" \
+  -H "$CT_JSON" \
+  -d '{"email":"'"$EMAIL"'","password":"'"$PASSWORD"'"}')
+
+echo "$LOGIN" | node -p "let o=JSON.parse(fs.readFileSync(0,'utf8')); o.data.tokens.accessToken"</code></pre>
+            </details>
+            <details>
+              <summary>Save tokens (bash/zsh)</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code>ACCESS=$(echo "$LOGIN"  | node -p "JSON.parse(fs.readFileSync(0,'utf8')).data.tokens.accessToken")
+REFRESH=$(echo "$LOGIN" | node -p "JSON.parse(fs.readFileSync(0,'utf8')).data.tokens.refreshToken")
+USER_ID=$(echo "$LOGIN" | node -p "JSON.parse(fs.readFileSync(0,'utf8')).data.me.userId")</code></pre>
+            </details>
+          </div>
+          <div class="os-block" data-os="win">
+            <details>
+              <summary>Windows PowerShell</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code>$EMAIL = "alice@example.com"
+$PASSWORD = "P@ssw0rd123"
+
+$login = curl.exe -s -X POST "$BASE/api/v1/auth/login" `
+  -H $CT_JSON `
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
+
+($login | ConvertFrom-Json).data.tokens.accessToken</code></pre>
+            </details>
+            <details>
+              <summary>Save tokens (PowerShell)</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code>$loginObj = $login | ConvertFrom-Json
+$ACCESS  = $loginObj.data.tokens.accessToken
+$REFRESH = $loginObj.data.tokens.refreshToken
+$USER_ID = $loginObj.data.me.userId</code></pre>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4) Session + Token Management -->
+      <section id="session-token-management">
+        <h2>4) Session + Token Management</h2>
+        <h3 id="refresh-tokens">4.1 Refresh Tokens (rotate refresh, issue new access)</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/refresh</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "refreshToken": "..." }</code></p>
+        <div class="os-block active" data-os="mac">
+          <details><summary>macOS/Linux</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/refresh" \
+  -H "$CT_JSON" \
+  -d '{"refreshToken":"'"$REFRESH"'"}'</code></pre>
+          </details>
+        </div>
+        <div class="os-block" data-os="win">
+          <details><summary>Windows PowerShell</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/refresh" `
+  -H $CT_JSON `
+  -d "{\"refreshToken\":\"$REFRESH\"}"</code></pre>
+          </details>
+        </div>
+        <h3 id="me-endpoint">4.2 Get Current User (/me)</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">GET /api/v1/auth/me</code> (JWT required)</p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s "$BASE/api/v1/auth/me" \
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s "$BASE/api/v1/auth/me" `
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+        <h3 id="logout">4.3 Logout (current session)</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/logout</code> (JWT required)</p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/logout" \
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/logout" `
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+        <h3 id="logout-all">4.4 Logout All Sessions</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/logout-all</code> (JWT required)</p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/logout-all" \
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/logout-all" `
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+      </section>
+
+      <!-- 5) Forgot / Reset Password -->
+      <section id="forgot-reset-password">
+        <h2>5) Forgot / Reset Password</h2>
+        <h3>5.1 Forgot Password (issue token via email)</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/forgot-password</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "email": "..." }</code> <span class="muted">(Always returns success to avoid email enumeration.)</span></p>
+        <div class="os-block active" data-os="mac">
+          <details><summary>macOS/Linux</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/forgot-password" \
+  -H "$CT_JSON" \
+  -d '{"email":"alice@example.com"}'</code></pre>
+          </details>
+        </div>
+        <div class="os-block" data-os="win">
+          <details><summary>Windows PowerShell</summary>
+            <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/forgot-password" `
+  -H $CT_JSON `
+  -d "{\"email\":\"alice@example.com\"}"</code></pre>
+          </details>
+        </div>
+        <blockquote class="note">
+          <p>The token is stored on the <code class="inline">users</code> row: <code class="inline">reset_token</code>, <code class="inline">reset_token_expires</code>, and emailed via the configured mail adapter.</p>
+        </blockquote>
+        <h3>5.2 Reset Password (atomic credentials + lockout reset)</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/reset-password</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "token": "&lt;token-from-email&gt;", "newPassword": "..." }</code></p>
+        <ul>
+          <li>Wraps updates in a <strong>transaction</strong>.</li>
+          <li>Updates <code class="inline">credentials.password_hash</code>, clears legacy <code class="inline">password</code>, and <strong>resets lockout state</strong>.</li>
+          <li>Clears <code class="inline">users.reset_token</code> & <code class="inline">users.reset_token_expires</code>.</li>
+          <li>Revokes <strong>all sessions</strong>.</li>
+        </ul>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <details><summary>macOS/Linux</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code>RESET_TOKEN='PASTE_TOKEN_HERE'
+NEWPW="NewP@ssw0rd_$(date +%s)"
+
+curl -s -X POST "$BASE/api/v1/auth/reset-password" \
+  -H "$CT_JSON" \
+  -d '{"token":"'"$RESET_TOKEN"'","newPassword":"'"$NEWPW"'"}'</code></pre>
+            </details>
+            <details><summary>Verify new login (bash/zsh)</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code># Old should fail
+curl -s -X POST "$BASE/api/v1/auth/login" -H "$CT_JSON" -d '{"email":"alice@example.com","password":"P@ssw0rd123"}'
+# New should succeed
+curl -s -X POST "$BASE/api/v1/auth/login" -H "$CT_JSON" -d '{"email":"alice@example.com","password":"'"$NEWPW"'"}'</code></pre>
+            </details>
+          </div>
+          <div class="os-block" data-os="win">
+            <details><summary>Windows PowerShell</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code>$RESET_TOKEN = "PASTE_TOKEN_HERE"
+$NEWPW = "NewP@ssw0rd_$((Get-Date).ToFileTime())"
+
+curl.exe -s -X POST "$BASE/api/v1/auth/reset-password" `
+  -H $CT_JSON `
+  -d "{\"token\":\"$RESET_TOKEN\",\"newPassword\":\"$NEWPW\"}"</code></pre>
+            </details>
+            <details><summary>Verify new login (PowerShell)</summary>
+              <pre><button class="copy" title="Copy">Copy</button><code># Old should fail
+curl.exe -s -X POST "$BASE/api/v1/auth/login" -H $CT_JSON -d "{\"email\":\"alice@example.com\",\"password\":\"P@ssw0rd123\"}"
+# New should succeed
+curl.exe -s -X POST "$BASE/api/v1/auth/login" -H $CT_JSON -d "{\"email\":\"alice@example.com\",\"password\":\"$NEWPW\"}"</code></pre>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6) Email Verification -->
+      <section id="email-verification">
+        <h2>6) Email Verification</h2>
+        <h3>6.1 Send Verification (for logged-in user)</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/send-verification</code> (JWT required)</p>
+        <ul><li>Issues <code class="inline">credentials.verification_token</code> and sends email.</li></ul>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/send-verification" \
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/send-verification" `
+  -H "Authorization: Bearer $ACCESS"</code></pre>
+        </div>
+        <h3>6.2 Verify Email</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/verify-email</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "token": "&lt;verification-token&gt;" }</code></p>
+        <ul><li>Sets <code class="inline">is_verified = true</code>, clears <code class="inline">verification_token</code>.</li></ul>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <pre><button class="copy" title="Copy">Copy</button><code>VERIFY_TOKEN='PASTE_VERIFICATION_TOKEN_HERE'
+
+curl -s -X POST "$BASE/api/v1/auth/verify-email" \
+  -H "$CT_JSON" \
+  -d '{"token":"'"$VERIFY_TOKEN"'"}'</code></pre>
+          </div>
+          <div class="os-block" data-os="win">
+            <pre><button class="copy" title="Copy">Copy</button><code>$VERIFY_TOKEN = "PASTE_VERIFICATION_TOKEN_HERE"
+
+curl.exe -s -X POST "$BASE/api/v1/auth/verify-email" `
+  -H $CT_JSON `
+  -d "{\"token\":\"$VERIFY_TOKEN\"}"</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7) RBAC Admin -->
+      <section id="rbac-admin">
+        <h2>7) RBAC Admin</h2>
+        <p class="muted">Admin endpoints require the <code class="inline">users:manage</code> permission; use an <strong>admin</strong> bearer token.</p>
+        <h3>7.1 Create Role</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/rbac/roles</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "name": "editor", "description": "..." }</code></p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/rbac/roles" \
+  -H "$CT_JSON" -H "Authorization: Bearer $ADMIN_ACCESS" \
+  -d '{"name":"editor","description":""}'</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/rbac/roles" `
+  -H $CT_JSON -H "Authorization: Bearer $ADMIN_ACCESS" `
+  -d "{\"name\":\"editor\",\"description\":\"\"}"</code></pre>
+        </div>
+        <h3>7.2 Create Permission</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/rbac/permissions</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "name": "articles:write", "resource":"articles", "action":"write" }</code></p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/rbac/permissions" \
+  -H "$CT_JSON" -H "Authorization: Bearer $ADMIN_ACCESS" \
+  -d '{"name":"articles:write","resource":"articles","action":"write"}'</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/rbac/permissions" `
+  -H $CT_JSON -H "Authorization: Bearer $ADMIN_ACCESS" `
+  -d "{\"name\":\"articles:write\",\"resource\":\"articles\",\"action\":\"write\"}"</code></pre>
+        </div>
+        <h3>7.3 Map Permission → Role</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/rbac/roles/{roleName}/permissions</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "permissionNames": ["articles:write"] }</code></p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/rbac/roles/editor/permissions" \
+  -H "$CT_JSON" -H "Authorization: Bearer $ADMIN_ACCESS" \
+  -d '{"permissionNames":["articles:write"]}'</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/rbac/roles/editor/permissions" `
+  -H $CT_JSON -H "Authorization: Bearer $ADMIN_ACCESS" `
+  -d "{\"permissionNames\":[\"articles:write\"]}"</code></pre>
+        </div>
+        <h3>7.4 Map Role → User</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">POST /api/v1/auth/rbac/users/{userId}/roles</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "roleNames": ["editor"] }</code></p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -s -X POST "$BASE/api/v1/auth/rbac/users/$USER_ID/roles" \
+  -H "$CT_JSON" -H "Authorization: Bearer $ADMIN_ACCESS" \
+  -d '{"roleNames":["editor"]}'</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s -X POST "$BASE/api/v1/auth/rbac/users/$USER_ID/roles" `
+  -H $CT_JSON -H "Authorization: Bearer $ADMIN_ACCESS" `
+  -d "{\"roleNames\":[\"editor\"]}"</code></pre>
+        </div>
+        <h3>7.5 List Roles / Permissions</h3>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <pre><button class="copy" title="Copy">Copy</button><code># List all roles
+curl -s "$BASE/api/v1/auth/rbac/roles" \
+  -H "Authorization: Bearer $ADMIN_ACCESS"
+
+# List all permissions
+curl -s "$BASE/api/v1/auth/rbac/permissions" \
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+          <div class="os-block" data-os="win">
+            <pre><button class="copy" title="Copy">Copy</button><code># List all roles
+curl.exe -s "$BASE/api/v1/auth/rbac/roles" `
+  -H "Authorization: Bearer $ADMIN_ACCESS"
+
+# List all permissions
+curl.exe -s "$BASE/api/v1/auth/rbac/permissions" `
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+        </div>
+        <h3>7.6 Get User Roles</h3>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -s "$BASE/api/v1/auth/rbac/users/$USER_ID/roles" \
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+          <div class="os-block" data-os="win">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s "$BASE/api/v1/auth/rbac/users/$USER_ID/roles" `
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+        </div>
+        <h3>7.7 Get Role Permissions</h3>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -s "$BASE/api/v1/auth/rbac/roles/editor/permissions" \
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+          <div class="os-block" data-os="win">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -s "$BASE/api/v1/auth/rbac/roles/editor/permissions" `
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+        </div>
+        <h3>7.8 Delete Role</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">DELETE /api/v1/auth/rbac/roles/{name}</code></p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl -X DELETE "$BASE/api/v1/auth/rbac/roles/editor" \
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -X DELETE "$BASE/api/v1/auth/rbac/roles/editor" `
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+        </div>
+        <h3>7.9 Delete Permission</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">DELETE /api/v1/auth/rbac/permissions/{name}</code></p>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -X DELETE "$BASE/api/v1/auth/rbac/permissions/articles:write" \
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+          <div class="os-block" data-os="win">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -X DELETE "$BASE/api/v1/auth/rbac/permissions/articles:write" `
+  -H "Authorization: Bearer $ADMIN_ACCESS"</code></pre>
+          </div>
+        </div>
+        <h3>7.10 Remove User Roles</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">DELETE /api/v1/auth/rbac/users/{userId}/roles</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "roleNames": ["editor"] }</code></p>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -X DELETE "$BASE/api/v1/auth/rbac/users/$USER_ID/roles" \
+  -H "$CT_JSON" -H "Authorization: Bearer $ADMIN_ACCESS" \
+  -d '{"roleNames":["editor"]}'</code></pre>
+          </div>
+          <div class="os-block" data-os="win">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -X DELETE "$BASE/api/v1/auth/rbac/users/$USER_ID/roles" `
+  -H $CT_JSON -H "Authorization: Bearer $ADMIN_ACCESS" `
+  -d "{\"roleNames\":[\"editor\"]}"</code></pre>
+          </div>
+        </div>
+        <h3>7.11 Remove Role Permissions</h3>
+        <p><strong>Endpoint:</strong> <code class="inline">DELETE /api/v1/auth/rbac/roles/{name}/permissions</code></p>
+        <p><strong>Body:</strong> <code class="inline">{ "permissionNames": ["articles:write"] }</code></p>
+        <div class="grid-2">
+          <div class="os-block active" data-os="mac">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl -X DELETE "$BASE/api/v1/auth/rbac/roles/editor/permissions" \
+  -H "$CT_JSON" -H "Authorization: Bearer $ADMIN_ACCESS" \
+  -d '{"permissionNames":["articles:write"]}'</code></pre>
+          </div>
+          <div class="os-block" data-os="win">
+            <pre><button class="copy" title="Copy">Copy</button><code>curl.exe -X DELETE "$BASE/api/v1/auth/rbac/roles/editor/permissions" `
+  -H $CT_JSON -H "Authorization: Bearer $ADMIN_ACCESS" `
+  -d "{\"permissionNames\":[\"articles:write\"]}"</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8) Notes & Guarantees -->
+      <section id="notes-guarantees">
+        <h2>Notes & Guarantees</h2>
+        <ul>
+          <li><strong>Password hashing</strong> uses bcrypt; comparisons are against <code class="inline">credentials.password_hash</code>.</li>
+          <li><strong>Lockout policy</strong> via <code class="inline">AuthCfg.lockoutMaxAttempts</code> and cooldown; reset flow clears lockout state.</li>
+          <li><strong>Sessions</strong> stored in Redis (per-user set + session hash; TTL tied to refresh TTL).</li>
+          <li><strong>Tokens</strong> access/refresh JWTs; refresh rotation on <code class="inline">/refresh</code>; session revocation on logout/reset.</li>
+          <li><strong>Audit logs</strong> recorded in <code class="inline">activity_log</code>.</li>
+          <li><strong>RBAC</strong> checks via <code class="inline">RbacService</code> with mapping tables.</li>
+        </ul>
+      </section>
+
+      <!-- 9) Error Responses -->
+      <section id="error-responses">
+        <h2>Error Responses</h2>
+        <p>All endpoints follow a consistent error response format:</p>
+        <pre><button class="copy" title="Copy">Copy</button><code>{
+  "success": false,
+  "error": {
+    "code": "ERROR_CODE",
+    "message": "Human-readable error message",
+    "details": { /* Additional error-specific details */ }
+  }
+}</code></pre>
+        <p>Common error codes:</p>
+        <ul>
+          <li><code class="inline">AUTH_INVALID_CREDENTIALS</code>: Invalid email or password</li>
+          <li><code class="inline">AUTH_ACCOUNT_LOCKED</code>: Too many failed attempts</li>
+          <li><code class="inline">AUTH_ACCOUNT_DISABLED</code>: Disabled by admin</li>
+          <li><code class="inline">AUTH_INVALID_TOKEN</code>: Invalid/expired token</li>
+          <li><code class="inline">AUTH_INSUFFICIENT_PERMISSIONS</code>: Lacking permissions</li>
+          <li><code class="inline">VALIDATION_ERROR</code>: Field validation failed</li>
+        </ul>
+      </section>
+
+      <!-- 10) Security Considerations -->
+      <section id="security-considerations">
+        <h2>Security Considerations</h2>
+        <ol>
+          <li><strong>Password Requirements</strong>:
+            <ul>
+              <li>Minimum length: 8 characters</li>
+              <li>At least one uppercase, lowercase, number, special character</li>
+              <li>Common passwords are rejected</li>
+              <li>Passwords are never logged</li>
+            </ul>
+          </li>
+          <li><strong>Rate Limiting</strong>:
+            <ul>
+              <li>Login attempts are rate-limited</li>
+              <li>Password reset requests are rate-limited</li>
+            </ul>
+          </li>
+          <li><strong>Session Management</strong>:
+            <ul>
+              <li>Server-side sessions in Redis</li>
+              <li>Each login creates a new session</li>
+              <li>Sessions can be invalidated individually or globally</li>
+              <li>Inactive sessions expire automatically</li>
+            </ul>
+          </li>
+          <li><strong>Token Security</strong>:
+            <ul>
+              <li>Access tokens: ~15m (default)</li>
+              <li>Refresh tokens: ~7d (default), revokable</li>
+              <li>Tokens signed with a secure secret key</li>
+            </ul>
+          </li>
+          <li><strong>CORS</strong>:
+            <ul>
+              <li>Only trusted origins allowed</li>
+              <li>Credentials sent only to same-origin by default</li>
+            </ul>
+          </li>
+        </ol>
+      </section>
+
+      <!-- 11) Configuration -->
+      <section id="configuration">
+        <h2>Configuration</h2>
+        <p>Set environment variables:</p>
+        <pre><button class="copy" title="Copy">Copy</button><code># JWT Configuration
+JWT_SECRET=your-secret-key
+JWT_ACCESS_EXPIRATION_MINUTES=15
+JWT_REFRESH_EXPIRATION_DAYS=7
+JWT_RESET_PASSWORD_EXPIRATION_MINUTES=10
+JWT_VERIFY_EMAIL_EXPIRATION_DAYS=1
+
+# Authentication
+AUTH_BCRYPT_SALT_ROUNDS=10
+AUTH_LOCKOUT_MAX_ATTEMPTS=5
+AUTH_LOCKOUT_DURATION_MINUTES=15
+
+# Session
+SESSION_SECRET=your-session-secret
+SESSION_TTL_DAYS=7
+
+# Redis
+REDIS_HOST=localhost
+REDIS_PORT=6379
+REDIS_PASSWORD=
+
+# Email (for password reset and verification)
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USERNAME=user@example.com
+SMTP_PASSWORD=your-password
+SMTP_FROM=noreply@example.com</code></pre>
+      </section>
+
+      <!-- 12) Database Schema -->
+      <section id="database-schema">
+        <h2>Database Schema</h2>
+        <p>The authentication module uses the following tables:</p>
+        <h3>users</h3>
+        <ul>
+          <li><code class="inline">id</code>: UUID (primary key)</li>
+          <li><code class="inline">email</code>: string (unique)</li>
+          <li><code class="inline">first_name</code>: string</li>
+          <li><code class="inline">last_name</code>: string</li>
+          <li><code class="inline">is_verified</code>: boolean</li>
+          <li><code class="inline">is_disabled</code>: boolean</li>
+          <li><code class="inline">reset_token</code>: string (nullable)</li>
+          <li><code class="inline">reset_token_expires</code>: timestamp (nullable)</li>
+          <li><code class="inline">created_at</code>: timestamp</li>
+          <li><code class="inline">updated_at</code>: timestamp</li>
+        </ul>
+        <h3>credentials</h3>
+        <ul>
+          <li><code class="inline">id</code>: UUID (primary key)</li>
+          <li><code class="inline">user_id</code>: UUID (fk to users.id)</li>
+          <li><code class="inline">password_hash</code>: string</li>
+          <li><code class="inline">is_locked</code>: boolean</li>
+          <li><code class="inline">failed_login_attempts</code>: integer</li>
+          <li><code class="inline">last_failed_login_attempt</code>: timestamp (nullable)</li>
+          <li><code class="inline">lockout_duration</code>: integer (minutes, nullable)</li>
+          <li><code class="inline">current_login_time</code>: timestamp (nullable)</li>
+          <li><code class="inline">last_login_time</code>: timestamp (nullable)</li>
+          <li><code class="inline">created_at</code>: timestamp</li>
+          <li><code class="inline">updated_at</code>: timestamp</li>
+        </ul>
+        <h3>sessions</h3>
+        <ul>
+          <li><code class="inline">id</code>: UUID (primary key)</li>
+          <li><code class="inline">user_id</code>: UUID (fk to users.id)</li>
+          <li><code class="inline">refresh_token</code>: string</li>
+          <li><code class="inline">user_agent</code>: string (nullable)</li>
+          <li><code class="inline">ip_address</code>: string (nullable)</li>
+          <li><code class="inline">is_revoked</code>: boolean</li>
+          <li><code class="inline">created_at</code>: timestamp</li>
+          <li><code class="inline">updated_at</code>: timestamp</li>
+          <li><code class="inline">expires_at</code>: timestamp</li>
+        </ul>
+        <h3>roles</h3>
+        <ul>
+          <li><code class="inline">id</code>: UUID (primary key)</li>
+          <li><code class="inline">name</code>: string (unique)</li>
+          <li><code class="inline">description</code>: string (nullable)</li>
+          <li><code class="inline">created_at</code>: timestamp</li>
+          <li><code class="inline">updated_at</code>: timestamp</li>
+        </ul>
+        <h3>permissions</h3>
+        <ul>
+          <li><code class="inline">id</code>: UUID (primary key)</li>
+          <li><code class="inline">name</code>: string (unique)</li>
+          <li><code class="inline">resource</code>: string</li>
+          <li><code class="inline">action</code>: string</li>
+          <li><code class="inline">created_at</code>: timestamp</li>
+          <li><code class="inline">updated_at</code>: timestamp</li>
+        </ul>
+        <h3>user_roles</h3>
+        <ul>
+          <li><code class="inline">user_id</code>: UUID (fk to users.id)</li>
+          <li><code class="inline">role_id</code>: UUID (fk to roles.id)</li>
+        </ul>
+        <h3>role_permissions</h3>
+        <ul>
+          <li><code class="inline">role_id</code>: UUID (fk to roles.id)</li>
+          <li><code class="inline">permission_id</code>: UUID (fk to permissions.id)</li>
+        </ul>
+        <h3>activity_log</h3>
+        <ul>
+          <li><code class="inline">id</code>: UUID (primary key)</li>
+          <li><code class="inline">user_id</code>: UUID (fk to users.id, nullable)</li>
+          <li><code class="inline">action</code>: string</li>
+          <li><code class="inline">ip_address</code>: string (nullable)</li>
+          <li><code class="inline">user_agent</code>: string (nullable)</li>
+          <li><code class="inline">metadata</code>: jsonb</li>
+          <li><code class="inline">created_at</code>: timestamp</li>
+        </ul>
+      </section>
+
+      <!-- 13) Testing -->
+      <section id="testing">
+        <h2>Testing</h2>
+        <p>The authentication module includes comprehensive tests. To run them:</p>
+        <div class="os-block active" data-os="mac">
+          <h3>Run all tests</h3>
+          <pre><button class="copy" title="Copy">Copy</button><code>npm test
+# or with coverage
+npm run test:coverage</code></pre>
+          <h3>Run specific test file</h3>
+          <pre><button class="copy" title="Copy">Copy</button><code>npm test -- src/modules/auth/__tests__/auth.service.test.ts</code></pre>
+          <h3>Run in watch mode</h3>
+          <pre><button class="copy" title="Copy">Copy</button><code>npm run test:watch</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <h3>Run all tests</h3>
+          <pre><button class="copy" title="Copy">Copy</button><code>npm test
+# or with coverage
+npm run test:coverage</code></pre>
+          <h3>Run specific test file</h3>
+          <pre><button class="copy" title="Copy">Copy</button><code>npm test -- src/modules/auth/__tests__/auth.service.test.ts</code></pre>
+          <h3>Run in watch mode</h3>
+          <pre><button class="copy" title="Copy">Copy</button><code>npm run test:watch</code></pre>
+        </div>
+        <h3>Test Environment</h3>
+        <p>Tests use an in-memory SQLite database by default. Configure test environment in <code class="inline">.env.test</code>:</p>
+        <pre><code class="language-env">NODE_ENV=test
+DATABASE_URL=file:./test.db
+JWT_SECRET=test-secret
+# Add other test-specific environment variables</code></pre>
+        <h3>Test Coverage</h3>
+        <p>Generate and view coverage reports:</p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code># Generate coverage report
+npm run test:coverage
+
+# View HTML report (macOS)
+open coverage/lcov-report/index.html</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code># Generate coverage report
+npm run test:coverage
+
+# View HTML report (Windows)
+start coverage/lcov-report/index.html</code></pre>
+        </div>
+      </section>
+
+      <!-- 14) Troubleshooting -->
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <h3>Common Issues</h3>
+        <ol>
+          <li><strong>Login Fails with Invalid Credentials</strong>
+            <ul>
+              <li>Verify email and password</li>
+              <li>Check <code class="inline">is_locked</code> in credentials</li>
+              <li>Check <code class="inline">is_disabled</code> in users</li>
+            </ul>
+          </li>
+          <li><strong>Password Reset Email Not Received</strong>
+            <ul>
+              <li>Check spam/junk folder</li>
+              <li>Verify email address</li>
+              <li>Check mail server logs</li>
+            </ul>
+          </li>
+          <li><strong>Session Expires Too Quickly</strong>
+            <ul>
+              <li>Verify JWT access token expiration</li>
+              <li>Check refresh token usage</li>
+              <li>Verify Redis TTL settings</li>
+            </ul>
+          </li>
+          <li><strong>Permission Denied</strong>
+            <ul>
+              <li>Verify user roles/permissions</li>
+              <li>Check RBAC mappings</li>
+              <li>Ensure JWT claims</li>
+            </ul>
+          </li>
+        </ol>
+        <h3>Debugging</h3>
+        <p>Enable debug logging:</p>
+        <div class="os-block active" data-os="mac">
+          <pre><button class="copy" title="Copy">Copy</button><code>DEBUG=auth:* npm start</code></pre>
+        </div>
+        <div class="os-block" data-os="win">
+          <pre><button class="copy" title="Copy">Copy</button><code>set DEBUG=auth:* && npm start</code></pre>
+        </div>
+      </section>
+
+      <!-- 15) Changelog -->
+      <section id="changelog">
+        <h2>Changelog</h2>
+        <h3>1.0.0 (2025-08-16)</h3>
+        <ul>
+          <li>Initial release with registration, login, session management, password reset, and RBAC</li>
+        </ul>
+      </section>
+
+      <!-- 16) License -->
+      <section id="license">
+        <h2>License</h2>
+        <p>MIT</p>
+      </section>
+
+      <!-- 17) Support -->
+      <section id="support">
+        <h2>Support</h2>
+        <p>Open an issue in the repository or contact the development team.</p>
+      </section>
+
+      <!-- Back to Top & Progress -->
+      <button class="top-btn" id="topBtn" title="Back to top">
+        <svg class="icon" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>
+      </button>
+      <div class="progress" id="progress"></div>
+    </main>
+  </div>
+
+  <script>
+    // Theme Toggle
+    document.getElementById('btnTheme').addEventListener('click', () => {
+      const html = document.documentElement;
+      const currentTheme = html.getAttribute('data-theme');
+      html.setAttribute('data-theme', currentTheme === 'dark' ? 'light' : 'dark');
+    });
+
+    // Sidebar Toggle
+    const sidebar = document.getElementById('sidebar');
+    const btnSidebar = document.getElementById('btnSidebar');
+    btnSidebar.addEventListener('click', () => {
+      sidebar.classList.toggle('open');
+    });
+
+    // OS Tabs
+    const tabs = document.querySelectorAll('.os-tab');
+    tabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        tabs.forEach(t => {
+          t.setAttribute('aria-selected', 'false');
+          document.querySelectorAll(`.os-block[data-os="${t.dataset.os}"]`).forEach(block => block.classList.remove('active'));
+        });
+        tab.setAttribute('aria-selected', 'true');
+        document.querySelectorAll(`.os-block[data-os="${tab.dataset.os}"]`).forEach(block => block.classList.add('active'));
+      });
+    });
+
+    // Search Functionality
+    const tocSearch = document.getElementById('tocSearch');
+    const tocLinks = document.querySelectorAll('#toc a');
+    tocSearch.addEventListener('input', () => {
+      const query = tocSearch.value.toLowerCase();
+      tocLinks.forEach(link => {
+        const text = link.textContent.toLowerCase();
+        link.style.display = text.includes(query) ? 'block' : 'none';
+      });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && !tocSearch.matches(':focus')) {
+        e.preventDefault();
+        tocSearch.focus();
+      }
+      if (e.key === 'm' && e.altKey) {
+        e.preventDefault();
+        btnSidebar.click();
+      }
+      if (e.key === 't' && e.altKey) {
+        e.preventDefault();
+        document.getElementById('btnTheme').click();
+      }
+    });
+
+    // Copy to Clipboard
+    document.querySelectorAll('.copy').forEach(button => {
+      button.addEventListener('click', () => {
+        const code = button.nextElementSibling.textContent;
+        navigator.clipboard.writeText(code).then(() => {
+          button.textContent = 'Copied!';
+          setTimeout(() => button.textContent = 'Copy', 2000);
+        });
+      });
+    });
+
+    // Back to Top
+    const topBtn = document.getElementById('topBtn');
+    const progress = document.getElementById('progress');
+    window.addEventListener('scroll', () => {
+      const scrollTop = document.documentElement.scrollTop || document.body.scrollTop;
+      const scrollHeight = document.documentElement.scrollHeight - document.documentElement.clientHeight;
+      const scrollPercent = (scrollTop / scrollHeight) * 100;
+      progress.style.width = `${scrollPercent}%`;
+      topBtn.classList.toggle('show', scrollTop > 300);
+    });
+    topBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  </script>
+</body>
+</html>

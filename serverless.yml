@@ -1,0 +1,54 @@
+service: node-starter
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: ${env:AWS_REGION, 'us-east-1'}
+  environment:
+    NODE_ENV: ${self:custom.stage}
+    JWT_SECRET: ${env:JWT_SECRET}
+    DATABASE_TYPE: ${env:DATABASE_TYPE}
+    DB_HOST: ${env:DB_HOST}
+    DB_PORT: ${env:DB_PORT}
+    DB_USERNAME: ${env:DB_USERNAME}
+    DB_PASSWORD: ${env:DB_PASSWORD}
+    DB_NAME: ${env:DB_NAME}
+
+functions:
+  app:
+    handler: dist/server.handler
+    events:
+      - http:
+          path: /{proxy+}
+          method: ANY
+          cors: true
+      - http:
+          path: /
+          method: ANY
+          cors: true
+
+custom:
+  stage: ${opt:stage, 'dev'}
+
+plugins:
+  - serverless-offline
+
+package:
+  individually: true
+  exclude:
+    - node_modules/**
+    - test/**
+    - src/**
+    - .env
+    - .env.*
+    - .git/**
+    - .gitignore
+    - .gitattributes
+    - .vscode/**
+    - .idea/**
+    - .DS_Store
+    - *.log
+    - *.ts
+    - *.tsx
+    - *.js.map
+    - *.ts.map
