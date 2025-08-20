@@ -98,7 +98,9 @@ export class AuthService {
     await this.log(user.user_id, 'REGISTER', `User registered: ${user.email}`);
 
     const roles = await this.rbac.getUserRoles(user.user_id);
-    return this.toMe(user, roles);
+    const registerResponse = this.toMe(user, roles);
+    console.log("[Reg Response] ", registerResponse)
+    return registerResponse
   }
 
   /** Login */
@@ -186,7 +188,9 @@ export class AuthService {
     await this.log(rec.userId, 'LOGIN_SUCCESS', `Session ${issue.session.sessionId}`);
 
     const user = await this.users.findOneByOrFail({ user_id: rec.userId as any });
-    return { tokens: issue.tokens, session: issue.session, me: this.toMe(user, roles) };
+    const loginResponse = { tokens: issue.tokens, session: issue.session, me: this.toMe(user, roles) };
+    console.log("[Login Response] ", loginResponse)
+    return loginResponse;
   }
 
   /** Forgot password */
